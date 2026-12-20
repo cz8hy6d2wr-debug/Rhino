@@ -13,6 +13,7 @@ enum RhinoNight {
     static func analyze(_ sorted: [RRInterval], spans: [(Int, Int)],
                         include: (Int) -> Bool = { _ in true }) -> Result {
         var count = 0, values = [Double]()
+        var acceptedIndices = [Int]()
         var i = 0, lastEnd = Int.min
         for (start, end) in spans.sorted(by: { $0.0 < $1.0 }) {
             var t = max(lastEnd, start)
@@ -23,11 +24,15 @@ enum RhinoNight {
                 while i < sorted.count && sorted[i].ts < t { i += 1 }
                 let first = i
                 while i < sorted.count && sorted[i].ts < t + 300 { i += 1 }
-                if let x = window(sorted[first..<i]) { values.append(x) }
+                if let x = window(sorted[first..<i]) { values.append(x); acceptedIndices.append(count - 1) }
             }
             lastEnd = max(lastEnd, end)
         }
-        let ok = values.count >= 3 && values.count * 2 >= count
+        let distributed = (0..<3).allSatisfy { third in
+            let range = (third * count / 3)..<((third + 1) * count / 3)
+            return acceptedIndices.filter { range.contains($0) }.count * 3 >= range.count
+        }
+        let ok = distributed && values.count >= 3 && values.count * 2 >= count
         return Result(eligible: count, accepted: values.count,
                       value: ok ? values.reduce(0,+) / Double(values.count) : nil)
     }
