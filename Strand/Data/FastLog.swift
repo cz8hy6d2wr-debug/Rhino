@@ -46,7 +46,7 @@ enum FastLog {
 
     static func history(entries: [LogEntryRow], foods: [String: FoodLogRow], rule: Rule, now: Int, days: Int) -> [Past] {
         let since = now - days * 86_400
-        let breaks = entries.filter { ($0.start ?? .max) <= now && breaks($0, food: foods[$0.id], rule: rule) }
+        let breaks = entries.filter { ($0.start ?? .max) <= now && Self.breaks($0, food: foods[$0.id], rule: rule) }
             .compactMap(\.start).sorted()
         var raw: [Past] = []
         for f in entries where f.item == item && f.answer != false {

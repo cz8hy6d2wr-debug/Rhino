@@ -148,7 +148,7 @@ struct NoopInstrumentRawScreen: View {
 
     private var armCard: some View {
         let active = self.active
-        let stats = active.map { stats(for: $0) }
+        let stats = active.map { self.stats(for: $0) }
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 9) {
                 Circle().fill(active == nil ? Color.white.opacity(0.2) : Color(hex: 0xE3574E))

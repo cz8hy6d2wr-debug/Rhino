@@ -273,8 +273,7 @@ struct StrandiOSApp: App {
         }
     }
 
-    var body: some Scene {
-        WindowGroup {
+    private var configuredRoot: some View {
             iOSRootView()
                 .modifier(StoreRecoveryNotice())
                 .environment(model)
@@ -330,6 +329,10 @@ struct StrandiOSApp: App {
                 .environment(\.locale, AppLanguage.activeLocale)
                 .chartStyle(chartStyleRaw)
 
+    }
+
+    private var workoutRoot: some View {
+            configuredRoot
                 .onReceive(health.$latestImportedWeightKg) { _ in
                     Task { await NoopProfileWeight.sync(repo: model.repo, profile: model.profile) }
                 }
@@ -359,6 +362,10 @@ struct StrandiOSApp: App {
 
                 .onReceive(liftSession.strapStepTaken) { _ in pushLiftActivity(alert: true) }
 
+    }
+
+    private var widgetRoot: some View {
+            workoutRoot
                 .onReceive(model.repo.refreshSeqPublisher.dropFirst()) { _ in
                     guard scenePhase == .active else { return }
                     Task { await WidgetSnapshot.publish(from: model) }
@@ -383,6 +390,11 @@ struct StrandiOSApp: App {
                     }
                 }
 
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            widgetRoot
                 .onReceive(model.live.$batteryPct.dropFirst()) { _ in
                     guard scenePhase == .active else { return }
                     Task { await WidgetSnapshot.publishLive(from: model) }

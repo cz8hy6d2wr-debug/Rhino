@@ -102,6 +102,20 @@ struct NoopZonesScreen: View {
         }
     }
 
+    private func zoneBar(_ i: Int, _ z: HRZone, x: (Double) -> CGFloat) -> some View {
+        let start = x(z.lower), end = x(z.upper)
+        let on = selectedZone == nil || selectedZone == i
+        return RoundedRectangle(cornerRadius: 5, style: .continuous)
+            .fill(Self.colors[i + 1].opacity(trusted ? (on ? 1 : 0.28) : 0.18))
+            .frame(width: max(appeared ? end - start - 2 : 0, 0), height: selectedZone == i ? 24 : 18)
+            .offset(x: start + 1, y: selectedZone == i ? 19 : 22)
+            .noopAnimation(.spring(response: 0.55, dampingFraction: 0.82).delay(Double(i) * 0.06), value: appeared)
+            .noopAnimation(NoopMotion.swap, value: selectedZone)
+            .contentShape(Rectangle())
+            .onTapGesture { noopWithAnimation(NoopMotion.swap) { selectedZone = selectedZone == i ? nil : i } }
+            .accessibilityLabel("Zone \(i + 1), \(Int(z.lower)) to \(Int(z.upper)) beats per minute")
+    }
+
     private var spectrum: some View {
 
         let zoneStart = set.zones.first?.lower ?? 0
@@ -126,17 +140,7 @@ struct NoopZonesScreen: View {
 
                         Capsule().fill(Color.white.opacity(0.05)).frame(height: 18).offset(y: 22)
                         ForEach(Array(set.zones.enumerated()), id: \.offset) { i, z in
-                            let start = x(z.lower), end = x(z.upper)
-                            let on = selectedZone == nil || selectedZone == i
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(Self.colors[i + 1].opacity(trusted ? (on ? 1 : 0.28) : 0.18))
-                                .frame(width: max(appeared ? end - start - 2 : 0, 0), height: selectedZone == i ? 24 : 18)
-                                .offset(x: start + 1, y: selectedZone == i ? 19 : 22)
-                                .noopAnimation(.spring(response: 0.55, dampingFraction: 0.82).delay(Double(i) * 0.06), value: appeared)
-                                .noopAnimation(NoopMotion.swap, value: selectedZone)
-                                .contentShape(Rectangle())
-                                .onTapGesture { noopWithAnimation(NoopMotion.swap) { selectedZone = selectedZone == i ? nil : i } }
-                                .accessibilityLabel("Zone \(i + 1), \(Int(z.lower)) to \(Int(z.upper)) beats per minute")
+                            zoneBar(i, z, x: x)
                         }
                         if trusted, let highest = zones.highest, Double(highest.bpm) > lower {
                             let px = min(max(x(Double(highest.bpm)), 6), w - 6)

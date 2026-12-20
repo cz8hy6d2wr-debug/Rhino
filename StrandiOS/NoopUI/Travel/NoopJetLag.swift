@@ -832,12 +832,13 @@ struct NoopJetLagFlightArc: View {
             GeometryReader { geo in
                 let w = geo.size.width, h = geo.size.height
                 let p0 = CGPoint(x: 6, y: h - 4), p1 = CGPoint(x: w - 6, y: h - 4), c = CGPoint(x: w / 2, y: -h * 0.55)
-                let t = min(1, max(0, progress))
+                let t = CGFloat(min(1.0, max(0.0, progress)))
+                let u: CGFloat = 1 - t
                 let path = Path { $0.move(to: p0); $0.addQuadCurve(to: p1, control: c) }
-                let point = CGPoint(x: (1 - t) * (1 - t) * p0.x + 2 * (1 - t) * t * c.x + t * t * p1.x,
-                                    y: (1 - t) * (1 - t) * p0.y + 2 * (1 - t) * t * c.y + t * t * p1.y)
-                let tangent = CGPoint(x: 2 * (1 - t) * (c.x - p0.x) + 2 * t * (p1.x - c.x),
-                                      y: 2 * (1 - t) * (c.y - p0.y) + 2 * t * (p1.y - c.y))
+                let a = CGPoint(x: u * p0.x + t * c.x, y: u * p0.y + t * c.y)
+                let b = CGPoint(x: u * c.x + t * p1.x, y: u * c.y + t * p1.y)
+                let point = CGPoint(x: u * a.x + t * b.x, y: u * a.y + t * b.y)
+                let tangent = CGPoint(x: b.x - a.x, y: b.y - a.y)
                 ZStack {
                     path.stroke(.white.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [2, 5]))
                     path.trim(from: 0, to: t).stroke(.white, style: StrokeStyle(lineWidth: 2, lineCap: .round))
