@@ -1,0 +1,62 @@
+name: Rhino iOS
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rhino-release
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'cz8hy6d2wr-debug/Rhino' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: command -v xcodegen || brew install xcodegen
+      - name: Swift tests and unsigned build
+        run: bash Rhino/IPA.command
+      - name: Verify IPA and generate SideStore metadata
+        run: |
+          mv Rhino-unsigned-*.ipa Rhino.ipa
+          cp StrandiOS/Resources/Assets.xcassets/AppIcon.appiconset/icon_1024.png icon.png
+          python3 Rhino/source.py > version.txt
+          shasum -a 256 Rhino.ipa > SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rhino
+          path: |
+            Rhino.ipa
+            icon.png
+            source.json
+            SHA256.txt
+            version.txt
+            NOTICE
+            LICENSE
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Rhino
+      - name: Publish new versions only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(cat version.txt)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Version already released. Increase MARKETING_VERSION for an update."
+            exit 0
+          fi
+          sha256sum -c SHA256.txt
+          gh release create "$tag" Rhino.ipa icon.png source.json SHA256.txt NOTICE LICENSE \
+            -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Rhino $tag" \
+            --notes "Inoffizieller, nichtkommerzieller Fork von Aura 12.2.3. Experimenteller HRV-Filter. Lizenz und Pflichtvermerke liegen bei."
