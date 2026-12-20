@@ -1,0 +1,21 @@
+name: Import verified Rhino sources
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/import.yml', 'import.sh']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    if: github.repository == 'cz8hy6d2wr-debug/Rhino' && github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the upstream archive and patched source tree
+        run: |
+          test ! -f project.yml
+          bash import.sh
+          git rm changes.patch import.sh
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Import Rhino sources and verified adaptive layout changes'
+          git push origin HEAD:main
