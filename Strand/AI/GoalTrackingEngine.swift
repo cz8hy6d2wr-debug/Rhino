@@ -1,0 +1,543 @@
+import Foundation
+import Combine
+import WhoopStore
+import StrandAnalytics
+
+struct GoalMeasurement: Equatable {
+    let value: Double
+    let date: Date?
+
+    var isProvisional: Bool = false
+}
+
+struct GoalTrackingSnapshot: Identifiable, Equatable {
+    enum Health: Int, Equatable, CaseIterable {
+        case decisionNeeded = 0
+        case atRisk = 1
+        case attention = 2
+        case onTrack = 3
+        case building = 4
+        case paused = 5
+
+        var label: String {
+            switch self {
+            case .decisionNeeded: return "Decision needed"
+            case .atRisk:         return "At risk"
+            case .attention:      return "Needs attention"
+            case .onTrack:        return "On track"
+            case .building:       return "Building evidence"
+            case .paused:         return "Paused"
+            }
+        }
+    }
+
+    enum WeekState: Equatable { case successful, unsuccessful, protected, neutral, pending }
+
+    struct GoalWeek: Identifiable, Equatable {
+        let start: Date
+        let planned: Int
+        let completed: Int
+        let open: Int
+        let planPlanned: Int
+        let planCompleted: Int
+        let planOpen: Int
+        let actionPlanned: Int
+        let actionCompleted: Int
+        let actionOpen: Int
+        let state: WeekState
+        var id: Date { start }
+    }
+
+    let id: UUID
+    let goal: CoachGoal
+    let measurement: GoalMeasurement?
+
+    let progressFraction: Double?
+
+    let rawProgressFraction: Double?
+    let trend: JourneyExplain.Trend
+    let health: Health
+    let reason: String
+    let nextAction: String
+    let currentWeek: GoalWeek
+    let recentWeeks: [GoalWeek]
+    let currentStreak: Int
+    let bestStreak: Int
+
+    let nextMilestone: CoachGoal.Milestone?
+
+    let course: GoalMilestones.Course?
+
+    var sortDate: Date { goal.targetDate ?? .distantFuture }
+}
+
+enum GoalTrackingEngine {
+    static let successFraction = 0.8
+
+    static func evaluate(goal: CoachGoal,
+                         proposals: [PlanProposal],
+                         actionOccurrences: [GoalActionOccurrence] = [],
+                         measurement: GoalMeasurement?,
+                         hasReconciliationQuestion: Bool = false,
+                         courseSeries: [GoalMilestones.Sample] = [],
+                         now: Date = Date(),
+                         calendar: Calendar = .autoupdatingCurrent) -> GoalTrackingSnapshot {
+
+        let createdKey = dayKey(goal.createdAt, calendar: calendar)
+        let relevant = proposals.filter { $0.serves(goal.id) && $0.day >= createdKey }
+        let relevantActions = actionOccurrences.filter {
+            $0.action.goalIds.contains(goal.id) && $0.day >= createdKey
+        }
+        let currentInterval = calendar.dateInterval(of: .weekOfYear, for: now)
+            ?? DateInterval(start: calendar.startOfDay(for: now), duration: 7 * 86_400)
+
+        let proposalsByWeek = bucketByWeek(relevant, day: \.day, calendar: calendar)
+        let actionsByWeek = bucketByWeek(relevantActions, day: \.day, calendar: calendar)
+
+        let currentWeek = week(start: currentInterval.start, interval: currentInterval, goal: goal,
+                               rows: proposalsByWeek[currentInterval.start] ?? [],
+                               actionRows: actionsByWeek[currentInterval.start] ?? [],
+                               isCurrent: true, now: now, calendar: calendar)
+
+        var completedWeeks: [GoalTrackingSnapshot.GoalWeek] = []
+        var cursor = calendar.dateInterval(of: .weekOfYear, for: goal.createdAt)?.start
+            ?? calendar.startOfDay(for: goal.createdAt)
+        let walkLimit = weekWalkLimit(goal: goal, currentWeekStart: currentInterval.start,
+                                      calendar: calendar)
+        while cursor < walkLimit {
+            guard let next = calendar.date(byAdding: .weekOfYear, value: 1, to: cursor), next > cursor else { break }
+            completedWeeks.append(week(start: cursor, interval: DateInterval(start: cursor, end: next),
+                                       goal: goal,
+                                       rows: proposalsByWeek[cursor] ?? [],
+                                       actionRows: actionsByWeek[cursor] ?? [],
+                                       isCurrent: false, now: now, calendar: calendar))
+            cursor = next
+        }
+
+        let evaluated = completedWeeks.filter { $0.state == .successful || $0.state == .unsuccessful }
+        var currentStreak = 0
+        for item in completedWeeks.reversed() {
+            switch item.state {
+            case .successful: currentStreak += 1
+            case .unsuccessful: break
+            case .protected, .neutral, .pending: continue
+            }
+            if item.state == .unsuccessful { break }
+        }
+        var bestStreak = 0
+        var run = 0
+        for item in completedWeeks {
+            switch item.state {
+            case .successful:
+                run += 1
+                bestStreak = max(bestStreak, run)
+            case .unsuccessful:
+                run = 0
+            case .protected, .neutral, .pending:
+                continue
+            }
+        }
+
+        let currentValue = measurement?.value
+        let trend = JourneyExplain.trend(goal: goal, current: currentValue, now: now)
+        let rawProgress = rawProgressFraction(goal: goal, current: currentValue)
+        let progress = rawProgress.map { min(1, max(0, $0)) }
+        let expired = (ProactiveCoach.daysPastTarget(goal, now: now) ?? 0) >= 1
+        let hasPastPending = completedWeeks.contains { $0.state == .pending }
+        let recentEvaluated = Array(evaluated.suffix(2))
+        let twoFailed = recentEvaluated.count == 2 && recentEvaluated.allSatisfy { $0.state == .unsuccessful }
+        let latestFailed = evaluated.last?.state == .unsuccessful
+        let planImpossible = currentWeek.planPlanned > 0
+            && currentWeek.planCompleted + currentWeek.planOpen < requiredCompletions(for: currentWeek.planPlanned)
+        let actionImpossible = currentWeek.actionPlanned > 0
+            && currentWeek.actionCompleted + currentWeek.actionOpen < requiredCompletions(for: currentWeek.actionPlanned)
+        let currentImpossible = planImpossible || actionImpossible
+
+        let judgeable = !(measurement?.isProvisional ?? false)
+
+        let unmeasurable = trend.verdict == .notMeasurable && measurement == nil
+
+        let health: GoalTrackingSnapshot.Health
+        let reason: String
+        let nextAction: String
+        if goal.status == .paused {
+            health = .paused
+            reason = "Monitoring is frozen while this goal is paused."
+            nextAction = "Resume when this goal fits again."
+        } else if expired || hasReconciliationQuestion || hasPastPending {
+            health = .decisionNeeded
+            if expired {
+                reason = "The target date has passed without a closing decision."
+                nextAction = "Mark it achieved, extend the date, or set it aside."
+            } else {
+                reason = "A past commitment still needs to be resolved."
+                nextAction = "Confirm what happened in Your plan."
+            }
+        } else if (trend.verdict == .behind && judgeable) || twoFailed {
+            health = .atRisk
+            if trend.verdict == .behind {
+                reason = "Measured progress is behind the pace of the target date."
+                nextAction = "Review the target, date, or next plan with the coach."
+            } else {
+                reason = "Two evaluated goal weeks in a row fell below the execution plan."
+                nextAction = "Make the next week smaller or easier to schedule."
+            }
+        } else if latestFailed || currentImpossible {
+            health = .attention
+            if currentImpossible {
+
+                let planned = max(currentWeek.planPlanned, currentWeek.actionPlanned)
+                reason = "This week needs \(requiredCompletions(for: planned)) of \(planned) — that can no longer be reached."
+                nextAction = "Adjust the remaining plan instead of trying to catch up blindly."
+            } else {
+                reason = "The latest evaluated goal week fell below the plan."
+                nextAction = "Check what would make the next commitment easier to keep."
+            }
+        } else if (trend.verdict == .ahead || trend.verdict == .onTrack) && judgeable
+                    || evaluated.last?.state == .successful {
+            health = .onTrack
+            reason = trend.verdict == .ahead
+                ? "Measured progress is ahead of the target-date pace."
+                : "The latest available evidence is on track."
+            nextAction = currentWeek.open > 0 ? "Complete the next planned commitment." : "Keep the next step realistic."
+        } else if unmeasurable && goal.kind.isQuantified && goal.target != nil && goal.targetDate != nil {
+
+            health = .building
+            reason = goal.kind == .run
+                ? "No run with a distance is recorded yet. The first one starts the route."
+                : "Nothing is measured for this goal yet. The first reading starts the route."
+            nextAction = currentWeek.planned == 0 ? "Plan one concrete step for this goal." : "Keep the planned steps going."
+        } else if unmeasurable {
+            health = .building
+            reason = "This goal is held, not measured — Noop has no number that tracks it."
+            nextAction = currentWeek.planned == 0
+                ? "Plan a concrete step, or talk it through with the coach."
+                : "Keep the planned steps going."
+        } else {
+            health = .building
+            reason = "There is not enough measured or planned history for a stable call yet."
+            nextAction = currentWeek.planned == 0 ? "Plan one concrete step for this goal." : "Keep building evidence."
+        }
+
+        let nextMilestone = goal.milestones
+            .filter { $0.achievedAt == nil }
+            .min { $0.expectedDate < $1.expectedDate }
+        let course: GoalMilestones.Course? = {
+
+            guard judgeable,
+                  let baseline = goal.baseline, let target = goal.target,
+                  let targetDate = goal.targetDate, let currentValue else { return nil }
+            return GoalMilestones.course(baseline: baseline, target: target,
+                                          createdAt: goal.createdAt, targetDate: targetDate,
+                                          current: currentValue, series: courseSeries, now: now)
+        }()
+
+        return GoalTrackingSnapshot(id: goal.id, goal: goal, measurement: measurement,
+                                    progressFraction: progress, rawProgressFraction: rawProgress,
+                                    trend: trend, health: health,
+                                    reason: reason, nextAction: nextAction, currentWeek: currentWeek,
+                                    recentWeeks: Array(completedWeeks.suffix(6)),
+                                    currentStreak: currentStreak, bestStreak: bestStreak,
+                                    nextMilestone: nextMilestone, course: course)
+    }
+
+    static func requiredCompletions(for planned: Int) -> Int {
+        GoalMeasure.requiredCompletions(for: planned, successFraction: successFraction)
+    }
+
+    private static func bucketByWeek<T>(_ rows: [T], day: KeyPath<T, String>,
+                                        calendar: Calendar) -> [Date: [T]] {
+        var buckets: [Date: [T]] = [:]
+
+        var weekStartByDay: [String: Date?] = [:]
+        for row in rows {
+            let key = row[keyPath: day]
+            let weekStart: Date?
+            if let cached = weekStartByDay[key] {
+                weekStart = cached
+            } else {
+                weekStart = date(from: key, calendar: calendar)
+                    .flatMap { calendar.dateInterval(of: .weekOfYear, for: $0)?.start }
+                weekStartByDay[key] = weekStart
+            }
+            guard let weekStart else { continue }
+            buckets[weekStart, default: []].append(row)
+        }
+        return buckets
+    }
+
+    private static func weekWalkLimit(goal: CoachGoal, currentWeekStart: Date,
+                                      calendar: Calendar) -> Date {
+        guard let closure = goal.closure else { return currentWeekStart }
+        guard let closureWeekStart = calendar.dateInterval(of: .weekOfYear, for: closure.date)?.start,
+
+              let afterClosureWeek = calendar.date(byAdding: .weekOfYear, value: 1, to: closureWeekStart)
+        else { return currentWeekStart }
+        return min(currentWeekStart, afterClosureWeek)
+    }
+
+    private static func week(start: Date, interval: DateInterval, goal: CoachGoal,
+                             rows: [PlanProposal], actionRows: [GoalActionOccurrence], isCurrent: Bool,
+                             now: Date,
+                             calendar: Calendar) -> GoalTrackingSnapshot.GoalWeek {
+        let commitments = rows.filter {
+            switch $0.status {
+            case .accepted, .modifiedByUser, .completed, .skipped, .rescheduled: return true
+            case .proposed, .declined, .paused: return false
+            }
+        }
+        let completed = commitments.filter { $0.status == .completed }.count
+        let open = commitments.filter {
+            $0.status == .accepted || $0.status == .modifiedByUser || $0.status == .rescheduled
+        }.count
+        let actionCompleted = actionRows.filter(\.isCompleted).count
+        let today = dayKey(now, calendar: calendar)
+        let actionOpen = actionRows.filter { !$0.isCompleted && $0.day >= today }.count
+        let protectedReason = rows.contains {
+            $0.status == .paused || ($0.status == .skipped && isProtected($0.skipReason))
+        }
+        let protectedPause = goal.pauseIntervals.contains { $0.intersects(interval) }
+
+        let state: GoalTrackingSnapshot.WeekState
+        if protectedReason || protectedPause {
+            state = .protected
+        } else if commitments.isEmpty && actionRows.isEmpty {
+            state = .neutral
+        } else if isCurrent {
+            state = .pending
+        } else if open > 0 {
+            state = .pending
+        } else if laneSucceeded(completed: completed, planned: commitments.count)
+                    && laneSucceeded(completed: actionCompleted, planned: actionRows.count) {
+            state = .successful
+        } else {
+            state = .unsuccessful
+        }
+        return .init(start: start, planned: commitments.count + actionRows.count,
+                     completed: completed + actionCompleted, open: open + actionOpen,
+                     planPlanned: commitments.count, planCompleted: completed, planOpen: open,
+                     actionPlanned: actionRows.count, actionCompleted: actionCompleted,
+                     actionOpen: actionOpen, state: state)
+    }
+
+    private static func laneSucceeded(completed: Int, planned: Int) -> Bool {
+        planned == 0 || completed >= requiredCompletions(for: planned)
+    }
+
+    private static func isProtected(_ reason: PlanProposal.SkipReason?) -> Bool {
+        reason == .ill || reason == .pain || reason == .travel
+    }
+
+    private static func rawProgressFraction(goal: CoachGoal, current: Double?) -> Double? {
+        guard goal.kind.isQuantified, let current, let baseline = goal.baseline,
+              let target = goal.target, baseline != target else { return nil }
+        return (current - baseline) / (target - baseline)
+    }
+
+    private static func dayKey(_ date: Date, calendar: Calendar) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    private static func date(from day: String, calendar: Calendar) -> Date? {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+    }
+}
+
+@MainActor
+final class GoalTrackingStore: ObservableObject {
+    static let shared = GoalTrackingStore()
+
+    @Published private(set) var snapshots: [GoalTrackingSnapshot] = []
+    @Published private(set) var todayActions: [GoalActionOccurrence] = []
+
+    @Published private(set) var weekActions: [GoalActionOccurrence] = []
+    @Published private(set) var pendingWorkoutAttributions: [GoalWorkoutAttributionSuggestion] = []
+    @Published private(set) var lastUpdated: Date?
+
+    func snapshot(for goalId: UUID) -> GoalTrackingSnapshot? {
+        snapshots.first { $0.id == goalId }
+    }
+
+    func refresh(repo: Repository, now: Date = Date()) async {
+        await refresh(repo: repo, now: now, goals: CoachGoalStore.shared.goals,
+                      proposals: CoachPlanStore.shared.proposals,
+                      resolutions: CoachPlanStore.shared.reconciliationResolutions,
+                      actions: GoalActionStore.shared.actions,
+                      checkoffs: GoalActionStore.shared.checkoffs,
+                      contributions: GoalContributionStore.shared.contributions,
+                      dismissedWorkoutKeys: GoalContributionStore.shared.dismissedWorkoutKeys)
+    }
+
+    func refresh(repo: Repository, now: Date,
+                 goals: [CoachGoal], proposals: [PlanProposal],
+                 resolutions: [PlanReconciliationResolution],
+                 actions: [GoalAction] = [], checkoffs: [GoalActionCheckoff] = [],
+                 contributions: [GoalWorkoutContribution] = [],
+                 dismissedWorkoutKeys: Set<String> = []) async {
+
+        let workouts = await repo.workoutRows(days: 365, reconcileHrCap: 0)
+        let weights = await repo.series(key: "weight", source: "apple-health", days: 365)
+
+        let stress = await repo.series(key: "stress", source: "my-whoop", days: 365)
+
+        let weightsInWindow = weightsWithin(GoalMeasure.weightWindowDays, weights: weights, now: now)
+        let measurementByKind = measurements(workouts: workouts, weights: weightsInWindow, stress: stress,
+                                             days: repo.days, now: now)
+        let calendar = Calendar.autoupdatingCurrent
+        let start = calendar.date(byAdding: .day, value: -365, to: now) ?? now
+        let end = calendar.dateInterval(of: .weekOfYear, for: now)?.end ?? now
+        let activeGoalIds = Set(goals.filter { $0.status == .active }.map(\.id))
+        let actionOccurrences = GoalActionEvaluator.occurrences(
+            actions: actions, checkoffs: checkoffs, activeGoalIds: activeGoalIds,
+            days: repo.days, workouts: workouts, from: start, through: end,
+            energySources: repo.energySources, calendar: calendar)
+        let today = GoalActionEvaluator.dayKey(now, calendar: calendar)
+        todayActions = actionOccurrences.filter { $0.day == today }
+        if let week = calendar.dateInterval(of: .weekOfYear, for: now) {
+            let from = GoalActionEvaluator.dayKey(week.start, calendar: calendar)
+            let to = GoalActionEvaluator.dayKey(week.end.addingTimeInterval(-1), calendar: calendar)
+            weekActions = actionOccurrences.filter { $0.day >= from && $0.day <= to }
+        } else {
+            weekActions = todayActions
+        }
+        let consumedWorkoutKeys = Set(proposals.compactMap { $0.completionEvidence?.workoutKey })
+            .union(contributions.map(\.id)).union(dismissedWorkoutKeys)
+        let workoutRowsByKey = Dictionary(workouts.map { (PlanWorkoutReference($0).workoutKey, $0) },
+                                          uniquingKeysWith: { first, _ in first })
+        let attributionCutoff = now.addingTimeInterval(-7 * 86_400).timeIntervalSince1970
+        pendingWorkoutAttributions = workouts
+            .filter { Double($0.startTs) >= attributionCutoff && Double($0.startTs) <= now.timeIntervalSince1970 }
+            .map(PlanWorkoutReference.init)
+            .filter { !consumedWorkoutKeys.contains($0.workoutKey) }
+            .filter { workout in
+                guard let row = workoutRowsByKey[workout.workoutKey] else { return true }
+                let workoutDate = Date(timeIntervalSince1970: Double(row.startTs))
+                return !actions.contains { action in
+                    guard action.isActive,
+                          case .workout = action.requirement else { return false }
+                    return GoalActionEvaluator.isDue(action, on: workoutDate,
+                                                     activeGoalIds: activeGoalIds, calendar: calendar)
+                        && GoalActionEvaluator.automaticCompletion(action.requirement,
+                                                                   metric: nil, workouts: [row])
+                }
+            }
+            .compactMap { workout in
+                let suggested = GoalAttributionSuggester.suggestedGoalIds(for: workout.sport,
+                                                                          goals: goals)
+                return suggested.isEmpty ? nil : .init(workout: workout, suggestedGoalIds: suggested)
+            }
+            .sorted { $0.workout.startTs > $1.workout.startTs }
+
+        CoachGoalStore.shared.ensureMilestones(now: now)
+        for goal in CoachGoalStore.shared.goals {
+
+            guard let measurement = measurementByKind[goal.kind], !measurement.isProvisional else { continue }
+            CoachGoalStore.shared.markMilestonesReached(goalId: goal.id, current: measurement.value, on: now)
+        }
+
+        let datedWeights = weightsInWindow.compactMap { row -> (date: Date, value: Double)? in
+            guard GoalMeasure.isPlausible(row.value, cfg: GoalMeasure.weightTrend),
+                  let date = parseDay(row.day) else { return nil }
+            return (date, row.value)
+        }
+        let weightSamples = zip(datedWeights,
+                                GoalMeasure.smoothedSeries(datedWeights.map(\.value),
+                                                           cfg: GoalMeasure.weightTrend))
+            .map { GoalMilestones.Sample(date: $0.date, value: $1) }
+        let unresolved = Set(resolutions.map(\.proposalId))
+        snapshots = CoachGoalStore.shared.goals.map { goal in
+            GoalTrackingEngine.evaluate(goal: goal, proposals: proposals,
+                                        actionOccurrences: actionOccurrences,
+                                        measurement: measurementByKind[goal.kind],
+                                        hasReconciliationQuestion: proposals.contains {
+                                            $0.serves(goal.id) && unresolved.contains($0.id)
+                                        },
+                                        courseSeries: goal.kind == .weight ? weightSamples : [],
+                                        now: now)
+        }
+        lastUpdated = now
+        CoachNotifier.syncGoalMonitoring(snapshots)
+    }
+
+    private func measurements(workouts: [WorkoutRow], weights: [(day: String, value: Double)],
+                              stress: [(day: String, value: Double)],
+                              days: [DailyMetric], now: Date) -> [CoachGoal.Kind: GoalMeasurement] {
+        var result: [CoachGoal.Kind: GoalMeasurement] = [:]
+
+        func within(_ windowDays: Int) -> [WorkoutRow] {
+            let cutoff = now.addingTimeInterval(-Double(windowDays) * 86_400).timeIntervalSince1970
+            return workouts.filter { Double($0.startTs) >= cutoff }
+        }
+        func latestDate(_ rows: [WorkoutRow]) -> Date? {
+            rows.map(\.startTs).max().map { Date(timeIntervalSince1970: Double($0)) }
+        }
+
+        let runs = within(GoalMeasure.runWindowDays)
+            .filter { $0.sport.lowercased().contains("run") && ($0.distanceM ?? 0) > 0 }
+        if let longest = runs.max(by: { ($0.distanceM ?? 0) < ($1.distanceM ?? 0) }) {
+            result[.run] = GoalMeasurement(value: (longest.distanceM ?? 0) / 1000,
+                                           date: Date(timeIntervalSince1970: Double(longest.startTs)))
+        }
+
+        let consistencyRows = within(GoalMeasure.consistencyWindowDays)
+        if let rate = GoalMeasure.perWeek(count: consistencyRows.count,
+                                          overDays: GoalMeasure.consistencyWindowDays) {
+            result[.consistency] = GoalMeasurement(value: rate, date: latestDate(consistencyRows))
+        }
+
+        let strengthRows = consistencyRows.filter { row in
+            let sport = row.sport.lowercased()
+            return sport.contains("strength") || sport.contains("bodybuilding")
+                || sport.contains("weight training") || sport.contains("lifting")
+        }
+        if let minutes = GoalMeasure.minutesPerWeek(durationsS: strengthRows.compactMap(\.durationS),
+                                                    overDays: GoalMeasure.consistencyWindowDays) {
+            result[.strength] = GoalMeasurement(value: minutes, date: latestDate(strengthRows))
+        }
+
+        let ascending = days.sorted { $0.day < $1.day }
+
+        let sleepDays = Array(ascending.suffix(GoalMeasure.sleepWindowNights))
+        if let mean = GoalMeasure.mean(sleepDays.compactMap { $0.totalSleepMin }) {
+            let lastDay = sleepDays.last(where: { $0.totalSleepMin != nil })?.day
+            result[.sleep] = GoalMeasurement(value: mean / 60, date: lastDay.flatMap(parseDay))
+        }
+
+        let scoreDays = Array(ascending.suffix(GoalMeasure.scoreTrendWindowDays))
+        if let trend = GoalMeasure.smoothedTrend(scoreDays.compactMap { $0.recovery },
+                                                 cfg: GoalMeasure.scoreTrend) {
+            let lastDay = scoreDays.last(where: { $0.recovery != nil })?.day
+            result[.recovery] = GoalMeasurement(value: trend.value, date: lastDay.flatMap(parseDay),
+                                                isProvisional: !trend.isReliable)
+        }
+
+        let stressWindow = Array(stress.sorted { $0.day < $1.day }.suffix(GoalMeasure.scoreTrendWindowDays))
+        if let trend = GoalMeasure.smoothedTrend(stressWindow.map(\.value), cfg: GoalMeasure.scoreTrend) {
+            result[.stress] = GoalMeasurement(value: trend.value,
+                                              date: stressWindow.last.flatMap { parseDay($0.day) },
+                                              isProvisional: !trend.isReliable)
+        }
+
+        if let trend = GoalMeasure.smoothedTrend(weights.map(\.value), cfg: GoalMeasure.weightTrend) {
+            result[.weight] = GoalMeasurement(value: trend.value,
+                                              date: weights.last.flatMap { parseDay($0.day) },
+                                              isProvisional: !trend.isReliable)
+        }
+        return result
+    }
+
+    private func weightsWithin(_ windowDays: Int, weights: [(day: String, value: Double)],
+                               now: Date) -> [(day: String, value: Double)] {
+        let cutoff = Repository.localDayKey(now.addingTimeInterval(-Double(windowDays) * 86_400))
+        return weights.filter { $0.day >= cutoff }.sorted { $0.day < $1.day }
+    }
+
+    private func parseDay(_ day: String) -> Date? {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return Calendar.autoupdatingCurrent.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+    }
+}

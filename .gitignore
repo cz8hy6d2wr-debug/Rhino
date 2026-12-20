@@ -1,0 +1,14 @@
+.DS_Store
+*.ipa
+*.xcuserstate
+xcuserdata/
+*.xcodeproj/
+.build/
+DerivedData/
+.env*
+*Secrets.xcconfig
+*.mobileprovision
+*.p12
+*.pem
+*.sqlite*
+*.noopbak

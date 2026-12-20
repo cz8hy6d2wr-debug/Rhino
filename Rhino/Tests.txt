@@ -1,0 +1,12 @@
+PASS 40 ms RMSSD
+PASS empty
+PASS 20 beats
+PASS 4 second gap
+PASS 50 percent
+PASS below 50 percent
+PASS minimum 3
+PASS partial tail
+PASS stage selection
+PASS duplicate packets
+PASS artifacts
+PASS overlap

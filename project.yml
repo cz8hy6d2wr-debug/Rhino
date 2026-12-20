@@ -1,0 +1,347 @@
+name: Strand
+options:
+  deploymentTarget:
+    macOS: "13.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+  developmentLanguage: en
+configFiles:
+  Debug: Config/BundleId.xcconfig
+  Release: Config/BundleId.xcconfig
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    NOOP_COMMIT_SHA: "unknown"
+    SWIFT_VERSION: "5.0"
+    SWIFT_ENABLE_BARE_SLASH_REGEX: YES
+    SWIFT_EMIT_LOC_STRINGS: YES
+    SWIFT_STRICT_CONCURRENCY: complete
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+    ARCHS: "$(ARCHS_STANDARD)"
+  configs:
+    Release:
+      ONLY_ACTIVE_ARCH: NO
+    Debug:
+      SWIFT_OPTIMIZATION_LEVEL: "-O"
+packages:
+  MarkdownUI:
+    url: https://github.com/gonzalezreal/swift-markdown-ui
+    exactVersion: 2.4.1
+  Rive:
+    url: https://github.com/rive-app/rive-ios
+    exactVersion: 6.28.1
+  Biscuit:
+    path: Packages/Biscuit
+  WhoopProtocol:
+    path: Packages/WhoopProtocol
+  WhoopStore:
+    path: Packages/WhoopStore
+  StrandAnalytics:
+    path: Packages/StrandAnalytics
+  StrandTraining:
+    path: Packages/StrandTraining
+  StrandFitness:
+    path: Packages/StrandFitness
+  StrandImport:
+    path: Packages/StrandImport
+  StrandDesign:
+    path: Packages/StrandDesign
+  OuraProtocol:
+    path: Packages/OuraProtocol
+  PolarProtocol:
+    path: Packages/PolarProtocol
+  ScaleProtocol:
+    path: Packages/ScaleProtocol
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation.git
+    exactVersion: 0.9.20
+  SuperAgeCore:
+    url: https://github.com/superageapp/ios-core.git
+    exactVersion: 0.4.0
+targets:
+  NOOPiOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Strand
+      - path: Vendor/Nomic/Resources
+        buildPhase: resources
+        excludes:
+          - ".gitkeep"
+      - path: StrandiOS
+        excludes:
+          - "Resources/Info.plist"
+          - "Resources/NOOP.entitlements"
+          - "Resources/VoiceCues"
+      - path: StrandiOS/Resources/VoiceCues
+        type: folder
+        buildPhase: resources
+      - path: StrandiOSShared
+      - path: StrandiOSWidgets/Panels
+      - path: LICENSE
+        buildPhase: resources
+      - path: NOTICE
+        buildPhase: resources
+      - path: TERMS.md
+        buildPhase: resources
+    preBuildScripts:
+      - name: Bundle optional tables
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          DEST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
+          mkdir -p "$DEST"
+          for f in "${SRCROOT}/Config/strain_raw_scale_lookup.json" "${SRCROOT}/Config/recovery_to_strain.json"; do
+            if [ -f "$f" ]; then
+              cp "$f" "$DEST/"
+            else
+              rm -f "$DEST/$(basename "$f")"
+              echo "note: $(basename "$f") absent — removed any stale bundled copy"
+            fi
+          done
+    postBuildScripts:
+      - name: Ship finished languages only
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          KEEP=" Base en de es fr it ka pl pt-PT ru zh-Hans zh-Hant "
+          DEST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
+          find "$DEST" -maxdepth 3 -type d -name '*.lproj' | while read -r d; do
+            l=$(basename "$d" .lproj)
+            case "$KEEP" in *" $l "*) ;; *) rm -rf "$d" ;; esac
+          done
+    configFiles:
+      Debug: Strand/Oura/OuraConfig.xcconfig
+      Release: Strand/Oura/OuraConfig.xcconfig
+    info:
+      path: StrandiOS/Resources/Info.plist
+      properties:
+        CFBundleName: "Rhino"
+        CFBundleDisplayName: "Rhino"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NoopCommitSHA: "$(NOOP_COMMIT_SHA)"
+        AppGroupIdentifier: "$(APP_GROUP_ID)"
+        UsdaFdcApiKey: "$(USDA_FDC_API_KEY)"
+        GoogleHealthClientId: "$(GOOGLE_HEALTH_CLIENT_ID)"
+        LSApplicationCategoryType: public.app-category.healthcare-fitness
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        CADisableMinimumFrameDuration: true
+        CFBundleIcons:
+          CFBundleAlternateIcons:
+            AppIcon-Aura:
+              CFBundleIconFiles: []
+              UIPrerenderedIcon: false
+            AppIcon-Volt:
+              CFBundleIconFiles: []
+              UIPrerenderedIcon: false
+            AppIcon-Mono:
+              CFBundleIconFiles: []
+              UIPrerenderedIcon: false
+            AppIcon-Crema:
+              CFBundleIconFiles: []
+              UIPrerenderedIcon: false
+            AppIcon-Dusk:
+              CFBundleIconFiles: []
+              UIPrerenderedIcon: false
+            AppIcon-Spooky:
+              CFBundleIconFiles: []
+              UIPrerenderedIcon: false
+            AppIcon-Titanium:
+              CFBundleIconFiles: []
+              UIPrerenderedIcon: false
+            AppIcon-Breathe:
+              CFBundleIconFiles: []
+              UIPrerenderedIcon: false
+            AppIcon-Navy:
+              CFBundleIconFiles: []
+              UIPrerenderedIcon: false
+            AppIcon-Orb:
+              CFBundleIconFiles: []
+              UIPrerenderedIcon: false
+            AppIcon-Rose:
+              CFBundleIconFiles: []
+              UIPrerenderedIcon: false
+            AppIcon-Mint:
+              CFBundleIconFiles: []
+              UIPrerenderedIcon: false
+            AppIcon-Sky:
+              CFBundleIconFiles: []
+              UIPrerenderedIcon: false
+            AppIcon-Ember:
+              CFBundleIconFiles: []
+              UIPrerenderedIcon: false
+            AppIcon-Frost:
+              CFBundleIconFiles: []
+              UIPrerenderedIcon: false
+            AppIcon-Aurora:
+              CFBundleIconFiles: []
+              UIPrerenderedIcon: false
+        NSSupportsLiveActivities: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIBackgroundModes:
+          - bluetooth-central
+          - location
+          - fetch
+          - processing
+          - workout-processing
+          - audio
+        BGTaskSchedulerPermittedIdentifiers:
+          - $(PRODUCT_BUNDLE_IDENTIFIER).debugexport
+          - $(PRODUCT_BUNDLE_IDENTIFIER).sveaproactive
+          - $(PRODUCT_BUNDLE_IDENTIFIER).modelwatch
+          - $(PRODUCT_BUNDLE_IDENTIFIER).updatecheck
+          - $(PRODUCT_BUNDLE_IDENTIFIER).streakcheck
+          - $(PRODUCT_BUNDLE_IDENTIFIER).coachbrief
+          - $(PRODUCT_BUNDLE_IDENTIFIER).healthwriteback
+          - $(PRODUCT_BUNDLE_IDENTIFIER).rescore
+          - $(PRODUCT_BUNDLE_IDENTIFIER).stalebattery
+        NSBluetoothAlwaysUsageDescription: "Noop connects directly to your WHOOP strap to read heart rate, R-R intervals, battery and sensor data on your iPhone. Sharing occurs only through an export, backup, Apple Health write or Svea provider you explicitly enable."
+        NSLocationWhenInUseUsageDescription: "Noop records your route during an outdoor workout to show distance, pace and a map, including while the screen is off. The route is stored locally unless you export or back up the activity."
+        NSCameraUsageDescription: "Rhino opens the camera only when you choose to: to scan a food's barcode or label, or to put today's numbers on a photo. Pictures stay on your iPhone unless you share them."
+        NSPhotoLibraryAddUsageDescription: "Rhino saves the share cards you make to your photo library when you tap Save."
+        LSApplicationQueriesSchemes:
+          - instagram-stories
+        NSAlarmKitUsageDescription: "Rhino rings your wake alarm on the phone after the strap buzz, and the streak alarm if you turn it on, even on silent."
+        NSHealthShareUsageDescription: "Rhino reads the Apple Health data types you approve to compute recovery, effort and sleep. They stay local unless you explicitly export, back up or consent to share a category with a configured Svea provider."
+        NSHealthUpdateUsageDescription: "Rhino writes the metrics it computes from your strap, your weigh-ins and the drinks you log back into Apple Health, on-device and only when you allow it."
+        NSHealthClinicalHealthRecordsShareUsageDescription: "Noop does not read clinical health records. This appears only because the certificate used to sign Noop grants that capability."
+        NSMotionUsageDescription: "Noop reads your iPhone's step count and barometer during a workout, for its steps and the height climbed, and shows them in the activity summary. It stays local unless you export or back up the activity."
+        NSSpeechRecognitionUsageDescription: "Noop transcribes your spoken question on your iPhone so you can ask Svea without typing. Audio is not sent to the configured AI provider."
+        NSMicrophoneUsageDescription: "Noop uses the microphone only when you ask Svea a question by voice. Audio is transcribed on your iPhone; only the resulting text can be sent to the provider you configured."
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        OURA_CLIENT_ID: $(OURA_CLIENT_ID)
+        OURA_CLIENT_SECRET: $(OURA_CLIENT_SECRET)
+        OURA_REDIRECT_URI: $(OURA_REDIRECT_URI)
+        STRAVA_CLIENT_ID: $(STRAVA_CLIENT_ID)
+        STRAVA_CLIENT_SECRET: $(STRAVA_CLIENT_SECRET)
+        STRAVA_REDIRECT_URI: $(STRAVA_REDIRECT_URI)
+        WITHINGS_CLIENT_ID: $(WITHINGS_CLIENT_ID)
+        WITHINGS_CLIENT_SECRET: $(WITHINGS_CLIENT_SECRET)
+        WITHINGS_REDIRECT_URI: $(WITHINGS_REDIRECT_URI)
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [noop]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Noop backup
+            LSHandlerRank: Owner
+            LSItemContentTypes: [com.noopapp.noopbak]
+          - CFBundleTypeName: Health export
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.zip-archive, public.json, public.xml, public.comma-separated-values-text]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.noopapp.noopbak
+            UTTypeDescription: Noop backup
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [noopbak]
+    entitlements:
+      path: StrandiOS/Resources/NOOP.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.background-delivery: true
+        com.apple.developer.healthkit.access: []
+        com.apple.security.application-groups:
+          - $(APP_GROUP_ID)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(IOS_BUNDLE_ID)
+        PRODUCT_NAME: "Rhino"
+        PRODUCT_MODULE_NAME: NOOP_Staging
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_EMIT_LOC_STRINGS: YES
+      configs:
+        Debug:
+          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+        Release:
+          EXCLUDED_SOURCE_FILE_NAMES: "PanelKit.swift CompanionWidgets.swift SleepWidget.swift StepsWidget.swift VitalsWidget.swift WeightWidget.swift TrainingWidgets.swift GoalWidget.swift FoodWidget.swift WaterWidget.swift StacksWidget.swift LockScores.swift LiftBanner.swift SessionBanner.swift"
+    dependencies:
+      - package: WhoopProtocol
+      - package: WhoopStore
+      - package: StrandAnalytics
+      - package: StrandTraining
+      - package: StrandFitness
+      - package: StrandImport
+      - package: StrandDesign
+      - package: MarkdownUI
+      - package: ZIPFoundation
+      - package: PolarProtocol
+      - package: ScaleProtocol
+      - package: SuperAgeCore
+      - package: Rive
+        product: RiveRuntime
+      - package: Biscuit
+      - target: NOOPiOSWidgets
+      - sdk: MessageUI.framework
+
+  NOOPiOSWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: StrandiOSWidgets
+        excludes:
+          - "Info.plist"
+          - "NOOPWidgets.entitlements"
+      - path: StrandiOSShared
+      - path: Strand/Resources/Localizable.xcstrings
+        buildPhase: resources
+    postBuildScripts:
+      - name: Ship finished languages only
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          KEEP=" Base en de es fr it ka pl pt-PT ru zh-Hans zh-Hant "
+          DEST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
+          find "$DEST" -maxdepth 3 -type d -name '*.lproj' | while read -r d; do
+            l=$(basename "$d" .lproj)
+            case "$KEEP" in *" $l "*) ;; *) rm -rf "$d" ;; esac
+          done
+    info:
+      path: StrandiOSWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: "\u2800"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        AppGroupIdentifier: "$(APP_GROUP_ID)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: StrandiOSWidgets/NOOPWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - $(APP_GROUP_ID)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(IOS_BUNDLE_ID).widgets
+        PRODUCT_NAME: NOOPWidgets
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+    dependencies:
+      - package: StrandDesign
+schemes:
+  NOOPiOS:
+    build:
+      targets:
+        NOOPiOS: all
+    run:
+      config: Debug
+      diagnostics:
+        mainThreadChecker: true

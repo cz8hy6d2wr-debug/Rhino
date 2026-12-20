@@ -1,0 +1,9 @@
+BUNDLE_ID_PREFIX = de.rhino.auralab
+
+IOS_BUNDLE_ID = $(BUNDLE_ID_PREFIX).noop
+APP_GROUP_ID = group.$(BUNDLE_ID_PREFIX).noop.staging
+
+USDA_FDC_API_KEY =
+GOOGLE_HEALTH_CLIENT_ID =
+
+#include? "BundleIdSecrets.xcconfig"
